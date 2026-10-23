@@ -307,7 +307,7 @@ class Deercoac_Cloudflare {
     }
 
     public function managed_rule_status() {
-        $status = array('repeat'=>false,'geo'=>false,'rule_count'=>0,'ruleset_exists'=>false,'verified'=>false,'error'=>'');
+        $status = array('repeat'=>false,'geo'=>false,'rule_count'=>0,'ruleset_exists'=>false,'verified'=>false,'error'=>'','acme_status'=>'unknown');
         $c = $this->get_connection();
         if (empty($c['zone_id'])) { $status['error'] = __('Cloudflare is not connected.', 'deerwood-country-access'); return $status; }
         $entry = $this->get_entrypoint($c['zone_id']);
@@ -319,7 +319,7 @@ class Deercoac_Cloudflare {
         foreach ($rules as $rule) {
             $ref = isset($rule['ref']) ? $rule['ref'] : '';
             $desc = isset($rule['description']) ? $rule['description'] : '';
-            if ($ref === self::RULE_REF || $desc === self::RULE_DESCRIPTION) { $status['repeat'] = true; $status['geo'] = true; }
+            if ($ref === self::RULE_REF || $desc === self::RULE_DESCRIPTION) { $status['repeat'] = true; $status['geo'] = true; $status['acme_status'] = !empty($rule['enabled']) && strpos((string)($rule['expression'] ?? ''), 'not starts_with(http.request.uri.path, "/.well-known/acme-challenge/")') !== false ? 'configured' : 'needs_sync'; }
             if ($ref === self::LEGACY_REPEAT_RULE_REF || $desc === self::LEGACY_REPEAT_RULE_DESCRIPTION) $status['repeat'] = true;
             if ($ref === self::LEGACY_GEO_RULE_REF || $desc === self::LEGACY_GEO_RULE_DESCRIPTION) $status['geo'] = true;
         }
