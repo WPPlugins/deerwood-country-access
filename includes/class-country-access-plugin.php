@@ -97,20 +97,16 @@ class Deercoac_Plugin {
         add_action('template_redirect', array($this,'protect_frontend'),0); add_action('login_init',array($this,'protect_login'),0); add_action('admin_init',array($this,'protect_admin'),0); add_action('xmlrpc_call',array($this,'protect_xmlrpc'),0); add_filter('rest_pre_dispatch',array($this,'protect_rest'),1,3);
         if (is_admin()) { require_once DEERCOAC_DIR . 'admin/class-country-access-admin.php'; new Deercoac_Admin($this->detector); }
     }
-    private function is_cli_request() {
-        return PHP_SAPI === 'cli' || (defined('WP_CLI') && WP_CLI);
-    }
-
-    public function protect_rate_limit_early(){ $this->rate_limiter->maybe_handle_early(); }
+    private function is_cli_request(){ return PHP_SAPI === 'cli' || (defined('WP_CLI') && WP_CLI); }
+    public function protect_rate_limit_early(){ if($this->is_cli_request())return; $this->rate_limiter->maybe_handle_early(); }
     public function protect_origin_bypass_early(){
         if ($this->is_cli_request() || wp_doing_cron()) return;
-        if ((defined('WP_CLI') && WP_CLI) || wp_doing_cron()) return;
         if ($this->rules->should_block_origin_bypass()) $this->rules->block_request();
     }
     public function expire_cloudflare_safety_bypass(){ (new Deercoac_Cloudflare())->expire_temporary_geo_bypass(); }
-    public function protect_frontend(){ if(is_admin()||wp_doing_ajax()||wp_doing_cron())return; if($this->rules->should_block('frontend'))$this->rules->block_request(); }
-    public function protect_login(){ if($this->rules->should_block('login'))$this->rules->block_request(); }
-    public function protect_admin(){ if(wp_doing_ajax()||wp_doing_cron())return; if($this->rules->should_block('admin'))$this->rules->block_request(); }
-    public function protect_xmlrpc(){ if($this->rules->should_block('xmlrpc'))$this->rules->block_request(); }
-    public function protect_rest($result,$server,$request){ if($this->rules->should_block('rest')){ $this->rules->log_current_block(); return new WP_Error('deercoac_blocked',__('Access is not available in your region.','deerwood-country-access'),array('status'=>403)); } return $result; }
+    public function protect_frontend(){ if($this->is_cli_request()||is_admin()||wp_doing_ajax()||wp_doing_cron())return; if($this->rules->should_block('frontend'))$this->rules->block_request(); }
+    public function protect_login(){ if($this->is_cli_request())return; if($this->rules->should_block('login'))$this->rules->block_request(); }
+    public function protect_admin(){ if($this->is_cli_request()||wp_doing_ajax()||wp_doing_cron())return; if($this->rules->should_block('admin'))$this->rules->block_request(); }
+    public function protect_xmlrpc(){ if($this->is_cli_request())return; if($this->rules->should_block('xmlrpc'))$this->rules->block_request(); }
+    public function protect_rest($result,$server,$request){ if($this->is_cli_request())return $result; if($this->rules->should_block('rest')){ $this->rules->log_current_block(); return new WP_Error('deercoac_blocked',__('Access is not available in your region.','deerwood-country-access'),array('status'=>403)); } return $result; }
 }

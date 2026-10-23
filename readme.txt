@@ -1,10 +1,10 @@
 === Deerwood Country Access ===
-Contributors: williamqlee
+Contributors: deerwoodmedia
 Tags: country blocking, geoblock, cloudflare, security, firewall
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.11
+Stable tag: 1.0.12
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -33,7 +33,8 @@ New installations are preconfigured for "Allow selected countries only" with Can
 * Administrator country/IP anti-lockout protections.
 * Trusted IP exceptions.
 * Optional 30-minute administrator safety window when an edge rule changes.
-* Cloudflare-verified search engines and trusted bots such as Googlebot and Bingbot can be allowed through.
+* Cloudflare-verified Google and Bing crawlers can be allowed through the edge country rule.
+* Direct-origin requests that bypass Cloudflare can be blocked at the WordPress layer when edge sync is active.
 * Optional protection for the frontend, login, wp-admin, XML-RPC, and REST API.
 * Cloudflare connection testing, diagnostics, safe disconnect, and stale-connection recovery.
 
@@ -63,14 +64,6 @@ This notice does not replace or limit the terms of the GPL license.
 
 Cloudflare is optional. No Cloudflare API token is required for the normal OAuth connection.
 
-== Screenshots ==
-
-1. Country Access protection status, Cloudflare connection, country detection, and connection diagnostics.
-2. Search and select the countries allowed or blocked by your access policy.
-3. Smart rate limiting, Cloudflare country synchronization, administrator safety controls, and verified search-engine protection.
-4. Cloudflare Edge Protection showing the managed Country Access WAF rule and security IP logging status.
-5. Blocked request activity showing recent blocks, countries, reasons, protected areas, and detection methods.
-
 == Frequently Asked Questions ==
 
 = Do I need Cloudflare? =
@@ -99,9 +92,9 @@ Country Access includes multiple safeguards. It checks the administrator's curre
 
 = What about Googlebot and other search engines? =
 
-The Cloudflare settings include **Allow verified search engines and trusted bots**, enabled by default. When enabled, Country Access uses Cloudflare's verified `cf.client.bot` signal so known good crawlers such as Googlebot and Bingbot can bypass the Country Access edge rule.
+The Cloudflare settings include an option to allow verified Google and Bing crawler requests through the Country Access edge rule. Country Access requires Cloudflare's verified `cf.client.bot` signal in addition to the crawler User-Agent, so a visitor cannot bypass the rule merely by claiming to be Googlebot or Bingbot.
 
-Country Access does not trust a visitor simply because its User-Agent says "Googlebot".
+Other verified crawlers continue to follow the configured country policy.
 
 = Does rate limiting apply to all visitors? =
 
@@ -110,6 +103,12 @@ No. The built-in rate limiter focuses on country-blocked traffic and suspicious 
 = Why can the WordPress activity log be quiet after Cloudflare protection is enabled? =
 
 Traffic blocked at Cloudflare's edge never reaches WordPress, so Country Access cannot record those requests in its local WordPress log. This is expected and reduces load on the origin server.
+
+= What happens if someone bypasses Cloudflare and connects directly to the origin server? =
+
+When Country Access is enabled, Cloudflare country sync is active, and a Cloudflare zone is connected, Country Access can reject requests that reach WordPress without Cloudflare request markers. This provides a portable WordPress-layer fallback for common direct-origin bypasses.
+
+Server or firewall restrictions that permit only Cloudflare to reach the origin are stronger because they can stop the request before PHP or WordPress runs. Country Access origin-bypass protection complements, but does not replace, those server-level controls.
 
 == External services ==
 
@@ -196,11 +195,9 @@ Country Access 1.0 does not send blocked-request logs or repeat-offender telemet
 * Narrowed the verified-bot edge exception to Cloudflare-verified Google and Bing crawlers; other verified crawlers now follow the configured country policy.
 * Added an administrator warning when Cloudflare edge sync is enabled but the current request appears to be bypassing Cloudflare.
 
-
 = 1.0.8 =
 * Updated internal prefixes for WordPress.org directory compatibility and collision avoidance.
 * Preserved existing settings and Cloudflare connection data during the prefix migration.
-
 
 = 1.0.7 =
 * Added automatic protection for the WordPress origin server's public IP when it can be safely detected.
@@ -208,13 +205,11 @@ Country Access 1.0 does not send blocked-request logs or repeat-offender telemet
 * Cloudflare geographic, repeat-offender, and manual blacklist protection will not block the detected origin server IP.
 * The diagnostics panel shows the detected WordPress server IP as Protected.
 
-
 = 1.0.6 =
 * Added an unsaved-settings safeguard to the Country Access admin screen.
 * A sticky Save Changes reminder appears after settings are modified.
 * Leaving or refreshing the page with unsaved changes now triggers a warning.
 * Saving clears the warning normally.
-
 
 = 1.0.5 =
 * Added a manual IP blacklist alongside the existing whitelist.
@@ -223,15 +218,12 @@ Country Access 1.0 does not send blocked-request logs or repeat-offender telemet
 * Whitelisted IPs take priority over manual blacklist and managed repeat-offender IPs.
 * Explicit manual blacklist entries remain blocked even when verified-bot bypass is enabled.
 
-
 = 1.0.4 =
 * Corrected the View rules in Cloudflare link to Cloudflare's current zone Security Rules route (/security/security-rules).
-
 
 = 1.0.3 =
 * Fixed the View rules in Cloudflare link to open the zone Security page used by Cloudflare's current dashboard.
 * The link now targets /security/ instead of the obsolete /security/rules path.
-
 
 = 1.0.2 =
 * Fixed the master ON/OFF control after the 1.0.1 settings-save safeguard.
@@ -239,11 +231,9 @@ Country Access 1.0 does not send blocked-request logs or repeat-offender telemet
 * The dedicated master switch can now explicitly change the enabled state without the settings sanitizer reverting it.
 * Corrected two remaining admin links to the Deerwood Country Access settings slug.
 
-
 = 1.0.1 =
 * Fixed a settings-save bug where saving the main settings form could turn off the master Country Access protection switch and remove the managed Cloudflare rule.
 * The master protection state is now preserved when saving unrelated settings.
-
 
 = 1.0.0 =
 * Initial public release.

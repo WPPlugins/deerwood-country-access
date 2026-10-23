@@ -11,6 +11,7 @@ class Deercoac_Admin {
         add_action('admin_enqueue_scripts', array($this, 'assets'));
         add_action('admin_post_deercoac_clear_logs', array($this, 'clear_logs'));
         add_action('admin_post_deercoac_export_logs', array($this, 'export_logs'));
+        add_action('admin_post_deercoac_block_logged_ip', array($this, 'block_logged_ip'));
         add_action('admin_post_deercoac_cf_oauth_start', array($this, 'cf_oauth_start'));
         add_action('admin_post_deercoac_cf_oauth_callback', array($this, 'cf_oauth_callback'));
         add_action('admin_post_deercoac_cf_disconnect', array($this, 'cf_disconnect'));
@@ -137,12 +138,45 @@ class Deercoac_Admin {
         if ($hook !== 'settings_page_deerwood-country-access') return;
         wp_enqueue_style('country-access-admin',DEERCOAC_URL.'admin/assets/admin.css',array(),DEERCOAC_VERSION);
         wp_enqueue_script('country-access-admin',DEERCOAC_URL.'admin/assets/admin.js',array(),DEERCOAC_VERSION,true);
+        wp_localize_script('country-access-admin', 'deercoacAdmin', array(
+            'unsavedWarning' => __('You have unsaved Country Access changes. Click OK to leave without saving, or Cancel to stay and save your changes.', 'deerwood-country-access'),
+        ));
     }
     public function clear_logs() {
         if (!current_user_can('manage_options')) wp_die(esc_html__('Permission denied.','deerwood-country-access'));
         check_admin_referer('deercoac_clear_logs'); Deercoac_Logger::clear();
         wp_safe_redirect(add_query_arg(array('page'=>'deerwood-country-access','deercoac_logs_cleared'=>'1'),admin_url('options-general.php'))); exit;
     }
+    public function block_logged_ip() {
+        if (!current_user_can('manage_options')) wp_die(esc_html__('Permission denied.','deerwood-country-access'));
+        check_admin_referer('deercoac_block_logged_ip');
+
+        $ip = isset($_GET['ip']) ? sanitize_text_field(wp_unslash($_GET['ip'])) : '';
+        if (!$ip || !filter_var($ip, FILTER_VALIDATE_IP)) {
+            $this->cf_redirect(array('deercoac_block_ip_error'=>__('That log entry does not contain a valid IP address.','deerwood-country-access')));
+        }
+
+        $current_ip = $this->detector->get_ip_address();
+        if ($current_ip && hash_equals((string)$current_ip, (string)$ip)) {
+            $this->cf_redirect(array('deercoac_block_ip_error'=>__('Country Access will not add your current IP address to the blacklist.','deerwood-country-access')));
+        }
+
+        $s = wp_parse_args(get_option('deercoac_settings',array()), Deercoac_Plugin::default_settings());
+        $whitelist = array_filter(array_map('trim', preg_split('/\r\n|\r|\n/', (string)$s['ip_whitelist'])));
+        if (in_array($ip, $whitelist, true)) {
+            $this->cf_redirect(array('deercoac_block_ip_error'=>__('That IP is currently whitelisted. Remove it from the whitelist before blocking it.','deerwood-country-access')));
+        }
+
+        $blacklist = array_filter(array_map('trim', preg_split('/\r\n|\r|\n/', (string)$s['ip_blacklist'])));
+        if (!in_array($ip, $blacklist, true)) {
+            $blacklist[] = $ip;
+            $s['ip_blacklist'] = implode("\n", array_values(array_unique($blacklist)));
+            update_option('deercoac_settings', $s, false);
+        }
+
+        $this->cf_redirect(array('deercoac_ip_blocked'=>$ip));
+    }
+
     public function export_logs() {
         if (!current_user_can('manage_options')) wp_die(esc_html__('Permission denied.','deerwood-country-access'));
         check_admin_referer('deercoac_export_logs');
@@ -314,6 +348,8 @@ class Deercoac_Admin {
         $diag = $this->detector->diagnostics(); $stats = Deercoac_Logger::stats(); $recent = Deercoac_Logger::recent(100); $top = Deercoac_Logger::top_countries(30,5);
         $cf = new Deercoac_Cloudflare(); $cf_conn = $cf->get_connection(); $cf_ips = $cf->managed_ips(); $cf_rule_status = $cf->managed_rule_status(); $cf_geo_last = get_option('deercoac_cf_geo_last_status', array()); $cf_safety = $cf->get_temporary_geo_bypass(); $offenders = Deercoac_Logger::offenders((int)$s['offender_days'],50);
         $deercoac_logs_cleared = $this->query_arg('deercoac_logs_cleared');
+        $deercoac_ip_blocked = $this->query_arg('deercoac_ip_blocked');
+        $deercoac_block_ip_error = $this->query_arg('deercoac_block_ip_error');
         $deercoac_cf_connected = $this->query_arg('deercoac_cf_connected');
         $deercoac_cf_tested = $this->query_arg('deercoac_cf_tested');
         $deercoac_cf_disconnected = $this->query_arg('deercoac_cf_disconnected');
@@ -331,6 +367,8 @@ class Deercoac_Admin {
         <div class="wrap country-access-wrap">
             <div class="ca-header"><div><h1><?php esc_html_e('Deerwood Country Access','deerwood-country-access'); ?></h1><p><?php esc_html_e('Country blocking and intelligent IP protection for WordPress, powered by Cloudflare.','deerwood-country-access'); ?></p></div><span class="ca-version">v<?php echo esc_html(DEERCOAC_VERSION); ?></span></div>
             <?php if (!empty($deercoac_logs_cleared)) : ?><div class="notice notice-success is-dismissible"><p><?php esc_html_e('Country Access logs cleared.','deerwood-country-access'); ?></p></div><?php endif; ?>
+            <?php if (!empty($deercoac_ip_blocked)) : ?><div class="notice notice-success is-dismissible"><p><?php echo esc_html(sprintf(__('IP %s was added to the Country Access blacklist.','deerwood-country-access'),$deercoac_ip_blocked)); ?></p></div><?php endif; ?>
+            <?php if (!empty($deercoac_block_ip_error)) : ?><div class="notice notice-error is-dismissible"><p><?php echo esc_html($deercoac_block_ip_error); ?></p></div><?php endif; ?>
             <?php if (!empty($deercoac_cf_connected)) : ?><div class="notice notice-success is-dismissible"><p><?php esc_html_e('Cloudflare connected successfully.','deerwood-country-access'); ?></p></div><?php endif; ?>
             <?php if (!empty($deercoac_cf_tested)) : ?><div class="notice notice-success is-dismissible"><p><?php esc_html_e('Cloudflare connection test passed.','deerwood-country-access'); ?></p></div><?php endif; ?>
             <?php if (!empty($deercoac_cf_disconnected)) : ?><div class="notice notice-info is-dismissible"><p><?php esc_html_e('Cloudflare disconnected successfully. Country Access removed its managed geographic and repeat-offender rules first. Other Cloudflare rules were left untouched.','deerwood-country-access'); ?></p></div><?php endif; ?>
@@ -341,7 +379,7 @@ class Deercoac_Admin {
             <?php if (!empty($deercoac_cf_geo_removed)) : ?><div class="notice notice-success is-dismissible"><p><?php esc_html_e('Country Access geographic rule removed from Cloudflare.','deerwood-country-access'); ?></p></div><?php endif; ?>
             <?php if (!empty($deercoac_cf_error)) : ?><div class="notice notice-error is-dismissible"><p><?php echo esc_html($deercoac_cf_error); ?></p></div><?php endif; ?>
             <?php $deercoac_cf_auth_error = !empty($deercoac_cf_error) && (strpos((string)$deercoac_cf_error, '401') !== false || stripos((string)$deercoac_cf_error, 'Authentication') !== false); ?>
-            <?php if ($deercoac_cf_auth_error) : ?><div class="notice notice-warning"><p><strong><?php esc_html_e('Cloudflare authorization has expired.','deerwood-country-access'); ?></strong> <?php esc_html_e('The stored authorization can no longer manage or clean up Cloudflare rules. Reset the stale local connection, check Cloudflare for any old Country Access rules, then authorize Cloudflare again.','deerwood-country-access'); ?> <a class="button button-primary" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_cf_reset_stale'),'deercoac_cf_reset_stale')); ?>" onclick="return confirm('<?php echo esc_js(__('Reset this stale Cloudflare connection locally? Country Access cannot verify or remove old Cloudflare rules with an expired authorization. Your local settings and offender list will be preserved.','deerwood-country-access')); ?>');"><?php esc_html_e('Reset Cloudflare Connection','deerwood-country-access'); ?></a></p></div><?php endif; ?>
+            <?php if ($deercoac_cf_auth_error) : ?><div class="notice notice-warning"><p><strong><?php esc_html_e('Cloudflare authorization has expired.','deerwood-country-access'); ?></strong> <?php esc_html_e('The stored authorization can no longer manage or clean up Cloudflare rules. Reset the stale local connection, check Cloudflare for any old Country Access rules, then authorize Cloudflare again.','deerwood-country-access'); ?> <a class="button button-primary" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_cf_reset_stale'),'deercoac_cf_reset_stale')); ?>" data-deercoac-confirm="<?php echo esc_js(__('Reset this stale Cloudflare connection locally? Country Access cannot verify or remove old Cloudflare rules with an expired authorization. Your local settings and offender list will be preserved.','deerwood-country-access')); ?>"><?php esc_html_e('Reset Cloudflare Connection','deerwood-country-access'); ?></a></p></div><?php endif; ?>
             <?php if (!empty($deercoac_safety_country_allowed)) : ?><div class="notice notice-success is-dismissible"><p><?php esc_html_e('Your current country has been kept accessible and the Cloudflare geographic rule was refreshed.','deerwood-country-access'); ?></p></div><?php endif; ?>
             <?php if (!empty($deercoac_safety_ip_whitelisted)) : ?><div class="notice notice-success is-dismissible"><p><?php esc_html_e('Your current IP was added to Trusted IPs and excluded from the Cloudflare geographic block.','deerwood-country-access'); ?></p></div><?php endif; ?>
             <?php if ($deercoac_toggled !== '') : ?><div class="notice notice-success is-dismissible"><p><?php echo $deercoac_toggled === 'on' ? esc_html__('Country Access is now ON.','deerwood-country-access') : esc_html__('Country Access is now OFF.','deerwood-country-access'); ?></p></div><?php endif; ?>
@@ -351,7 +389,7 @@ class Deercoac_Admin {
                 $test_result = empty($s['enabled']) ? __('Protection is OFF, so this request would currently be allowed.','deerwood-country-access') : ($would_block ? __('Your current country matches the blocked policy. Administrator safety bypass may still allow your logged-in session.','deerwood-country-access') : __('Your current country is allowed by the active policy.','deerwood-country-access'));
                 ?><div class="notice notice-info is-dismissible"><p><strong><?php esc_html_e('Protection test:','deerwood-country-access'); ?></strong> <?php echo esc_html($test_country); ?> · <?php echo esc_html($ip ?: __('Unknown IP','deerwood-country-access')); ?><br><?php echo esc_html($test_result); ?> <?php echo $cf->is_connected() ? esc_html__('Cloudflare is connected.','deerwood-country-access') : esc_html__('Cloudflare is not connected; enforcement is local to WordPress.','deerwood-country-access'); ?></p></div><?php endif; ?>
 
-            <?php if (!$deercoac_cf_auth_error && $cf->is_connected() && $cf->connection_needs_refresh()) : ?><div class="notice notice-warning"><p><strong><?php esc_html_e('Legacy Cloudflare connection detected.','deerwood-country-access'); ?></strong> <?php esc_html_e('This authorization was created by an older Country Access version and should be refreshed before 1.0.','deerwood-country-access'); ?> <a class="button button-primary" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_cf_reset_stale'),'deercoac_cf_reset_stale')); ?>" onclick="return confirm('<?php echo esc_js(__('Reset the legacy Cloudflare connection locally? Check Cloudflare for any old Country Access rules before reconnecting. Your local settings and offender list will be preserved.','deerwood-country-access')); ?>');"><?php esc_html_e('Reset & Reconnect','deerwood-country-access'); ?></a></p></div><?php endif; ?>
+            <?php if (!$deercoac_cf_auth_error && $cf->is_connected() && $cf->connection_needs_refresh()) : ?><div class="notice notice-warning"><p><strong><?php esc_html_e('Legacy Cloudflare connection detected.','deerwood-country-access'); ?></strong> <?php esc_html_e('This authorization was created by an older Country Access version and should be refreshed before 1.0.','deerwood-country-access'); ?> <a class="button button-primary" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_cf_reset_stale'),'deercoac_cf_reset_stale')); ?>" data-deercoac-confirm="<?php echo esc_js(__('Reset the legacy Cloudflare connection locally? Check Cloudflare for any old Country Access rules before reconnecting. Your local settings and offender list will be preserved.','deerwood-country-access')); ?>"><?php esc_html_e('Reset & Reconnect','deerwood-country-access'); ?></a></p></div><?php endif; ?>
 
             <div class="ca-top-controls">
                 <section class="ca-card ca-primary-control <?php echo esc_attr(!empty($s['enabled']) ? 'is-on' : 'is-off'); ?>">
@@ -433,12 +471,12 @@ class Deercoac_Admin {
 
                 <div class="ca-grid">
                     <section class="ca-card"><h2><?php esc_html_e('Protect these areas','deerwood-country-access'); ?></h2><?php $this->checkbox('protect_frontend',__('Website','deerwood-country-access'),__('Normal public website pages.','deerwood-country-access'),$s); ?><?php $this->checkbox('protect_login',__('WordPress login','deerwood-country-access'),__('Protect wp-login.php.','deerwood-country-access'),$s); ?><?php $this->checkbox('protect_admin',__('WordPress admin','deerwood-country-access'),__('Protect wp-admin.','deerwood-country-access'),$s); ?><?php $this->checkbox('protect_xmlrpc',__('XML-RPC','deerwood-country-access'),__('Protect XML-RPC requests.','deerwood-country-access'),$s); ?><?php $this->checkbox('protect_rest',__('REST API','deerwood-country-access'),__('Protect WordPress REST API requests.','deerwood-country-access'),$s); ?></section>
-                    <section class="ca-card"><h2><?php esc_html_e('Logging','deerwood-country-access'); ?></h2><?php $this->checkbox('logging_enabled',__('Log blocked requests','deerwood-country-access'),__('Keep a local WordPress log whenever Country Access blocks a request.','deerwood-country-access'),$s); ?><label class="ca-label"><strong><?php esc_html_e('Keep logs for','deerwood-country-access'); ?></strong></label><div><input type="number" min="1" max="365" name="deercoac_settings[log_retention_days]" value="<?php echo esc_attr((int)$s['log_retention_days']); ?>" style="width:90px"> <?php esc_html_e('days','deerwood-country-access'); ?></div><label class="ca-label"><strong><?php esc_html_e('Repeat offender window','deerwood-country-access'); ?></strong></label><div><input type="number" min="1" max="90" name="deercoac_settings[offender_days]" value="<?php echo esc_attr((int)$s['offender_days']); ?>" style="width:90px"> <?php esc_html_e('days','deerwood-country-access'); ?></div></section>
+                    <section class="ca-card"><h2><?php esc_html_e('Logging','deerwood-country-access'); ?></h2><?php $this->checkbox('logging_enabled',__('Log blocked requests','deerwood-country-access'),__('Keep a local WordPress log whenever Country Access blocks a request.','deerwood-country-access'),$s); ?><label class="ca-label"><strong><?php esc_html_e('Keep logs for','deerwood-country-access'); ?></strong></label><div><input type="number" min="1" max="365" name="deercoac_settings[log_retention_days]" value="<?php echo esc_attr((int)$s['log_retention_days']); ?>" class="ca-number-input"> <?php esc_html_e('days','deerwood-country-access'); ?></div><label class="ca-label"><strong><?php esc_html_e('Repeat offender window','deerwood-country-access'); ?></strong></label><div><input type="number" min="1" max="90" name="deercoac_settings[offender_days]" value="<?php echo esc_attr((int)$s['offender_days']); ?>" class="ca-number-input"> <?php esc_html_e('days','deerwood-country-access'); ?></div></section>
                 </div>
 
                 <div class="ca-grid">
                     <section class="ca-card"><h2><?php esc_html_e('Rate limiting','deerwood-country-access'); ?></h2><?php $this->checkbox('rate_limit_enabled',__('Enable smart rate limiting','deerwood-country-access'),__('Temporarily stop IPs that generate bursts of blocked or clearly malicious requests.','deerwood-country-access'),$s); ?><p class="description"><?php esc_html_e('Country-blocked requests count toward the limit. High-risk probes such as .env, .git, wp-config and phpMyAdmin are weighted much more heavily. Logged-in administrators and whitelisted IPs are excluded.','deerwood-country-access'); ?></p><label class="ca-label"><strong><?php esc_html_e('Sensitivity','deerwood-country-access'); ?></strong></label><select name="deercoac_settings[rate_limit_profile]"><option value="relaxed" <?php selected($s['rate_limit_profile'],'relaxed'); ?>><?php esc_html_e('Relaxed','deerwood-country-access'); ?></option><option value="recommended" <?php selected($s['rate_limit_profile'],'recommended'); ?>><?php esc_html_e('Recommended','deerwood-country-access'); ?></option><option value="aggressive" <?php selected($s['rate_limit_profile'],'aggressive'); ?>><?php esc_html_e('Aggressive','deerwood-country-access'); ?></option></select><p><strong><?php esc_html_e('Recommended behavior:','deerwood-country-access'); ?></strong> <?php esc_html_e('30 blocked points in 60 seconds triggers a 10 minute block. Repeat strikes escalate to 1 hour, then 24 hours. A .env probe counts as 10 points.','deerwood-country-access'); ?></p></section>
-                    <section class="ca-card"><h2><?php esc_html_e('Cloudflare country sync','deerwood-country-access'); ?></h2><?php $this->checkbox('cloudflare_geo_sync',__('Keep protection synced to Cloudflare','deerwood-country-access'),__('When Cloudflare is connected, Country Access updates its single managed protection rule in place. Geographic access follows this setting while repeat-offender edge protection can remain active.','deerwood-country-access'),$s); ?><?php $this->checkbox('cloudflare_safety_bypass',__('30-minute administrator safety window','deerwood-country-access'),__('Whenever the geographic edge rule changes, temporarily exempt your current IP for 30 minutes so you have time to recover from a mistake.','deerwood-country-access'),$s); ?><div class="ca-soft-note" style="margin-top:14px"><strong><?php esc_html_e('Search engine safety','deerwood-country-access'); ?></strong></div><?php $this->checkbox('cloudflare_allow_verified_bots',__('Allow verified Google and Bing crawlers','deerwood-country-access'),__('Recommended and enabled by default. Only Cloudflare-verified Google and Bing crawler requests bypass Country Access edge blocking. Other verified crawlers still follow your country policy.','deerwood-country-access'),$s); ?><p><strong>🇨🇦 Canada + 🇺🇸 United States</strong></p><p><?php esc_html_e('New installations start in Allow Only mode with Canada and the United States preselected. Country protection remains off until you enable it.','deerwood-country-access'); ?></p><p><a class="button" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_allow_my_country'),'deercoac_allow_my_country')); ?>"><?php esc_html_e('Allow my current country','deerwood-country-access'); ?></a> <a class="button" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_whitelist_my_ip'),'deercoac_whitelist_my_ip')); ?>"><?php esc_html_e('Whitelist my current IP','deerwood-country-access'); ?></a></p><?php if (!empty($cf_safety)) : ?><p class="ca-callout"><strong><?php esc_html_e('Temporary Cloudflare safety bypass active.','deerwood-country-access'); ?></strong><br><?php echo esc_html(sprintf(
+                    <section class="ca-card"><h2><?php esc_html_e('Cloudflare country sync','deerwood-country-access'); ?></h2><?php $this->checkbox('cloudflare_geo_sync',__('Keep protection synced to Cloudflare','deerwood-country-access'),__('When Cloudflare is connected, Country Access updates its single managed protection rule in place. Geographic access follows this setting while repeat-offender edge protection can remain active.','deerwood-country-access'),$s); ?><?php $this->checkbox('cloudflare_safety_bypass',__('30-minute administrator safety window','deerwood-country-access'),__('Whenever the geographic edge rule changes, temporarily exempt your current IP for 30 minutes so you have time to recover from a mistake.','deerwood-country-access'),$s); ?><div class="ca-soft-note ca-soft-note-spaced"><strong><?php esc_html_e('Search engine safety','deerwood-country-access'); ?></strong></div><?php $this->checkbox('cloudflare_allow_verified_bots',__('Allow verified Google and Bing crawlers','deerwood-country-access'),__('Recommended and enabled by default. Only Cloudflare-verified Google and Bing crawler requests bypass Country Access edge blocking. Other verified crawlers still follow your country policy.','deerwood-country-access'),$s); ?><p><strong>🇨🇦 Canada + 🇺🇸 United States</strong></p><p><?php esc_html_e('New installations start in Allow Only mode with Canada and the United States preselected. Country protection remains off until you enable it.','deerwood-country-access'); ?></p><p><a class="button" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_allow_my_country'),'deercoac_allow_my_country')); ?>"><?php esc_html_e('Allow my current country','deerwood-country-access'); ?></a> <a class="button" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_whitelist_my_ip'),'deercoac_whitelist_my_ip')); ?>"><?php esc_html_e('Whitelist my current IP','deerwood-country-access'); ?></a></p><?php if (!empty($cf_safety)) : ?><p class="ca-callout"><strong><?php esc_html_e('Temporary Cloudflare safety bypass active.','deerwood-country-access'); ?></strong><br><?php echo esc_html(sprintf(
                             /* translators: 1: administrator IP address, 2: safety bypass expiration time. */
                             __('IP %1$s is exempt from the geographic edge rule until %2$s.','deerwood-country-access'),
                             $cf_safety['ip'],
@@ -468,7 +506,7 @@ class Deercoac_Admin {
                 <?php submit_button(__('Save Country Access Settings','deerwood-country-access')); ?>
             </form>
 
-            <div id="ca-unsaved-bar" style="display:none;position:sticky;bottom:16px;z-index:100;background:#fff;border:1px solid #c3c4c7;border-left:4px solid #dba617;box-shadow:0 2px 8px rgba(0,0,0,.12);padding:12px 16px;margin:16px 0;align-items:center;justify-content:space-between;gap:16px;">
+            <div id="ca-unsaved-bar" class="ca-unsaved-bar">
                 <div><strong><?php esc_html_e('You have unsaved Country Access changes.','deerwood-country-access'); ?></strong> <span><?php esc_html_e('Save them before leaving this page.','deerwood-country-access'); ?></span></div>
                 <button type="button" class="button button-primary" id="ca-unsaved-save"><?php esc_html_e('Save Changes','deerwood-country-access'); ?></button>
             </div>
@@ -484,7 +522,7 @@ class Deercoac_Admin {
                         <?php if (!empty($cf_geo_last['message'])) : ?><p class="ca-soft-note"><strong><?php echo !empty($cf_geo_last['ok']) ? '✓ ' : '⚠ '; ?></strong><?php echo esc_html($cf_geo_last['message']); ?></p><?php endif; ?>
                         <?php $deercoac_cf_rules_url = $cf->dashboard_security_rules_url(); ?>
                         <p><a class="button button-primary" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_cf_sync_geo'),'deercoac_cf_sync_geo')); ?>"><?php esc_html_e('Sync protection now','deerwood-country-access'); ?></a> <a class="button" href="<?php echo esc_url($deercoac_cf_rules_url); ?>" target="_blank" rel="noopener noreferrer"><?php esc_html_e('View rules in Cloudflare ↗','deerwood-country-access'); ?></a></p>
-                        <p><a class="button" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_cf_test'),'deercoac_cf_test')); ?>"><?php esc_html_e('Test connection','deerwood-country-access'); ?></a> <a class="button" onclick="return confirm('Disconnect Cloudflare? Country Access will remove its managed protection rule first, then disconnect. Your other Cloudflare rules will not be affected.');" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_cf_disconnect'),'deercoac_cf_disconnect')); ?>"><?php esc_html_e('Disconnect','deerwood-country-access'); ?></a></p>
+                        <p><a class="button" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_cf_test'),'deercoac_cf_test')); ?>"><?php esc_html_e('Test connection','deerwood-country-access'); ?></a> <a class="button" data-deercoac-confirm="Disconnect Cloudflare? Country Access will remove its managed protection rule first, then disconnect. Your other Cloudflare rules will not be affected." href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_cf_disconnect'),'deercoac_cf_disconnect')); ?>"><?php esc_html_e('Disconnect','deerwood-country-access'); ?></a></p>
                     <?php else : ?>
                         <p><?php esc_html_e('Connect your Cloudflare account to stop repeat offenders at the edge before they reach WordPress.','deerwood-country-access'); ?></p>
                         <?php if ($cf->oauth_ready()) : ?>
@@ -511,99 +549,27 @@ class Deercoac_Admin {
                 <?php if (!$offenders): ?><tr><td colspan="7"><?php esc_html_e('No repeat offenders yet.','deerwood-country-access'); ?></td></tr><?php else: foreach($offenders as $off): $off_ip=$off['ip_address']; $is_cf=isset($cf_ips[$off_ip]); ?>
                     <tr><td><code><?php echo esc_html($off_ip); ?></code></td><td><?php echo esc_html(isset($countries[$off['country_code']])?$countries[$off['country_code']].' ('.$off['country_code'].')':$off['country_code']); ?></td><td><strong><?php echo esc_html((int)$off['total']); ?></strong></td><td><?php echo esc_html((int)$off['login_hits']); ?></td><td><?php echo esc_html((int)$off['xmlrpc_hits']); ?></td><td><?php echo esc_html(get_date_from_gmt($off['last_seen'],'M j, Y g:i a')); ?></td><td>
                     <?php if ($is_cf): ?><a class="button button-small" href="<?php echo esc_url(wp_nonce_url(add_query_arg(array('action'=>'deercoac_cf_unblock_ip','ip'=>$off_ip),admin_url('admin-post.php')),'deercoac_cf_unblock_ip')); ?>"><?php esc_html_e('Remove edge block','deerwood-country-access'); ?></a>
-                    <?php elseif ($cf->is_connected()): ?><a class="button button-small button-primary" onclick="return confirm('Block this IP at Cloudflare?');" href="<?php echo esc_url(wp_nonce_url(add_query_arg(array('action'=>'deercoac_cf_block_ip','ip'=>$off_ip),admin_url('admin-post.php')),'deercoac_cf_block_ip')); ?>"><?php esc_html_e('Block at Cloudflare','deerwood-country-access'); ?></a>
+                    <?php elseif ($cf->is_connected()): ?><a class="button button-small button-primary" data-deercoac-confirm="Block this IP at Cloudflare?" href="<?php echo esc_url(wp_nonce_url(add_query_arg(array('action'=>'deercoac_cf_block_ip','ip'=>$off_ip),admin_url('admin-post.php')),'deercoac_cf_block_ip')); ?>"><?php esc_html_e('Block at Cloudflare','deerwood-country-access'); ?></a>
                     <?php else: ?><span class="description"><?php echo $cf->is_connected() ? esc_html__('Needs full IP','deerwood-country-access') : esc_html__('Connect Cloudflare','deerwood-country-access'); ?></span><?php endif; ?>
                     </td></tr>
                 <?php endforeach; endif; ?></tbody></table></div>
             </section>
 
             <section class="ca-card">
-                <div class="ca-section-title"><div><h2><?php esc_html_e('Blocked request log','deerwood-country-access'); ?></h2><p><?php esc_html_e('Recent requests blocked by this plugin.','deerwood-country-access'); ?></p></div><div class="ca-actions"><a class="button" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_export_logs'),'deercoac_export_logs')); ?>"><?php esc_html_e('Export CSV','deerwood-country-access'); ?></a> <a class="button" onclick="return confirm('Clear all Country Access logs?');" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_clear_logs'),'deercoac_clear_logs')); ?>"><?php esc_html_e('Clear logs','deerwood-country-access'); ?></a></div></div>
+                <div class="ca-section-title"><div><h2><?php esc_html_e('Blocked request log','deerwood-country-access'); ?></h2><p><?php esc_html_e('Recent requests blocked by this plugin.','deerwood-country-access'); ?></p></div><div class="ca-actions"><a class="button" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_export_logs'),'deercoac_export_logs')); ?>"><?php esc_html_e('Export CSV','deerwood-country-access'); ?></a> <a class="button" data-deercoac-confirm="Clear all Country Access logs?" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_clear_logs'),'deercoac_clear_logs')); ?>"><?php esc_html_e('Clear logs','deerwood-country-access'); ?></a></div></div>
                 <div class="ca-stats"><div><strong><?php echo esc_html($stats['today']); ?></strong><span><?php esc_html_e('Today','deerwood-country-access'); ?></span></div><div><strong><?php echo esc_html($stats['seven']); ?></strong><span><?php esc_html_e('Last 7 days','deerwood-country-access'); ?></span></div><div><strong><?php echo esc_html($stats['thirty']); ?></strong><span><?php esc_html_e('Last 30 days','deerwood-country-access'); ?></span></div><div><strong><?php echo esc_html(count($top)); ?></strong><span><?php esc_html_e('Countries blocked','deerwood-country-access'); ?></span></div></div>
                 <?php if ($top): ?><p><strong><?php esc_html_e('Top countries:','deerwood-country-access'); ?></strong> <?php $bits=array(); foreach($top as $row){$n=isset($countries[$row['country_code']])?$countries[$row['country_code']]:$row['country_code'];$bits[]=$n.' ('.(int)$row['total'].')';} echo esc_html(implode(', ',$bits)); ?></p><?php endif; ?>
-                <div class="ca-table-wrap"><table class="widefat striped"><thead><tr><th><?php esc_html_e('Time','deerwood-country-access'); ?></th><th><?php esc_html_e('Country','deerwood-country-access'); ?></th><th><?php esc_html_e('IP','deerwood-country-access'); ?></th><th><?php esc_html_e('Reason','deerwood-country-access'); ?></th><th><?php esc_html_e('Area','deerwood-country-access'); ?></th><th><?php esc_html_e('Page','deerwood-country-access'); ?></th><th><?php esc_html_e('Detection','deerwood-country-access'); ?></th></tr></thead><tbody><?php if(!$recent): ?><tr><td colspan="7"><?php esc_html_e('No blocked requests have been logged yet.','deerwood-country-access'); ?></td></tr><?php else: foreach($recent as $row): ?><tr><td><?php echo esc_html(get_date_from_gmt($row['created_at'],'M j, Y g:i a')); ?></td><td><?php echo esc_html(isset($countries[$row['country_code']])?$countries[$row['country_code']].' ('.$row['country_code'].')':$row['country_code']); ?></td><td><code><?php echo esc_html($row['ip_address']); ?></code></td><td><?php echo esc_html($this->reason_label($row['reason'])); ?></td><td><?php echo esc_html($row['context']); ?></td><td><code><?php echo esc_html($row['request_uri']); ?></code></td><td><?php echo esc_html($row['detection_method']); ?></td></tr><?php endforeach; endif; ?></tbody></table></div>
+                <?php $blacklisted_ips = array_filter(array_map('trim',preg_split('/\r\n|\r|\n/',(string)$s['ip_blacklist']))); $whitelisted_ips = array_filter(array_map('trim',preg_split('/\r\n|\r|\n/',(string)$s['ip_whitelist']))); ?>
+                <div class="ca-table-wrap"><table class="widefat striped"><thead><tr><th><?php esc_html_e('Time','deerwood-country-access'); ?></th><th><?php esc_html_e('Country','deerwood-country-access'); ?></th><th><?php esc_html_e('IP','deerwood-country-access'); ?></th><th><?php esc_html_e('Reason','deerwood-country-access'); ?></th><th><?php esc_html_e('Area','deerwood-country-access'); ?></th><th><?php esc_html_e('Page','deerwood-country-access'); ?></th><th><?php esc_html_e('Detection','deerwood-country-access'); ?></th><th><?php esc_html_e('Action','deerwood-country-access'); ?></th></tr></thead><tbody><?php if(!$recent): ?><tr><td colspan="8"><?php esc_html_e('No blocked requests have been logged yet.','deerwood-country-access'); ?></td></tr><?php else: foreach($recent as $row): $log_ip=trim((string)$row['ip_address']); $is_blacklisted=in_array($log_ip,$blacklisted_ips,true); $is_whitelisted=in_array($log_ip,$whitelisted_ips,true); $is_current_ip=($ip && $log_ip && hash_equals((string)$ip,(string)$log_ip)); ?><tr><td><?php echo esc_html(get_date_from_gmt($row['created_at'],'M j, Y g:i a')); ?></td><td><?php echo esc_html(isset($countries[$row['country_code']])?$countries[$row['country_code']].' ('.$row['country_code'].')':$row['country_code']); ?></td><td><code><?php echo esc_html($log_ip); ?></code></td><td><?php echo esc_html($this->reason_label($row['reason'])); ?></td><td><?php echo esc_html($row['context']); ?></td><td><code><?php echo esc_html($row['request_uri']); ?></code></td><td><?php echo esc_html($row['detection_method']); ?></td><td>
+                    <?php if ($is_blacklisted): ?><span class="ca-ok"><?php esc_html_e('✓ Blocked','deerwood-country-access'); ?></span>
+                    <?php elseif ($is_whitelisted): ?><span class="description"><?php esc_html_e('Whitelisted','deerwood-country-access'); ?></span>
+                    <?php elseif ($is_current_ip): ?><span class="description"><?php esc_html_e('Your IP','deerwood-country-access'); ?></span>
+                    <?php elseif (!filter_var($log_ip,FILTER_VALIDATE_IP)): ?><span class="description">—</span>
+                    <?php else: $confirm = ($row['context']==='origin_bypass' || $row['reason']==='origin_bypass') ? __('This was detected as an Origin Bypass. Verify the IP before permanently blocking it. Block this IP?','deerwood-country-access') : __('Add this IP to the Country Access blacklist?','deerwood-country-access'); ?><a class="button button-small" data-deercoac-confirm="<?php echo esc_attr($confirm); ?>" href="<?php echo esc_url(wp_nonce_url(add_query_arg(array('action'=>'deercoac_block_logged_ip','ip'=>$log_ip),admin_url('admin-post.php')),'deercoac_block_logged_ip')); ?>"><?php esc_html_e('Block IP','deerwood-country-access'); ?></a><?php endif; ?>
+                </td></tr><?php endforeach; endif; ?></tbody></table></div>
             </section>
 
-            <script>
-            (function() {
-                'use strict';
 
-                var form = document.getElementById('country-access-settings-form');
-                var bar = document.getElementById('ca-unsaved-bar');
-                var saveButton = document.getElementById('ca-unsaved-save');
-                if (!form || !bar || !saveButton) return;
-
-                var dirty = false;
-                var submitting = false;
-                var initialState = new FormData(form);
-
-                function comparableState() {
-                    var data = new FormData(form);
-                    var pairs = [];
-                    data.forEach(function(value, key) {
-                        if (key === '_wp_http_referer' || key === '_wpnonce') return;
-                        pairs.push(key + '=' + String(value));
-                    });
-                    return pairs.sort().join('&');
-                }
-
-                var baseline = comparableState();
-
-                function setDirty(value) {
-                    dirty = value;
-                    bar.style.display = dirty ? 'flex' : 'none';
-                }
-
-                function checkDirty() {
-                    setDirty(comparableState() !== baseline);
-                }
-
-                form.addEventListener('input', checkDirty);
-                form.addEventListener('change', checkDirty);
-
-                form.addEventListener('submit', function() {
-                    submitting = true;
-                    setDirty(false);
-                });
-
-                saveButton.addEventListener('click', function() {
-                    submitting = true;
-                    setDirty(false);
-                    if (typeof form.requestSubmit === 'function') {
-                        form.requestSubmit();
-                    } else {
-                        form.submit();
-                    }
-                });
-
-                window.addEventListener('beforeunload', function(event) {
-                    if (!dirty || submitting) return;
-                    event.preventDefault();
-                    event.returnValue = '';
-                });
-
-                document.addEventListener('click', function(event) {
-                    if (!dirty || submitting) return;
-
-                    var link = event.target.closest ? event.target.closest('a[href]') : null;
-                    if (!link) return;
-                    if (link.target === '_blank' || link.hasAttribute('download')) return;
-                    if (link.href.indexOf('#') === 0) return;
-
-                    var href = link.href;
-                    if (!href) return;
-
-                    var leave = window.confirm(<?php echo wp_json_encode(__('You have unsaved Country Access changes. Click OK to leave without saving, or Cancel to stay and save your changes.', 'deerwood-country-access')); ?>);
-                    if (!leave) {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        bar.scrollIntoView({behavior: 'smooth', block: 'nearest'});
-                    } else {
-                        submitting = true;
-                    }
-                }, true);
-            }());
-            </script>
         </div><?php
     }
     private function reason_label($reason){$map=array('country_blocked'=>'Country blocked','not_allowed'=>'Country not allowed','tor_blocked'=>'Tor blocked','unknown_blocked'=>'Unknown location blocked','rate_limit_triggered'=>'Rate limit triggered','rate_limited'=>'Rate limited');return isset($map[$reason])?$map[$reason]:ucwords(str_replace('_',' ',$reason));}

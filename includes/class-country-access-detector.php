@@ -35,10 +35,10 @@ class Deercoac_Detector {
      * protection. Some hosts restore REMOTE_ADDR to the real visitor before PHP,
      * so requiring the socket peer to be a Cloudflare IP would incorrectly block
      * legitimate proxied traffic on those platforms. CF-Ray is therefore used
-     * as the portable signal that the request traversed
-     * Cloudflare. This is a WordPress-layer safeguard, not a substitute for
-     * firewall/vhost origin lockdown because HTTP headers can be spoofed by a
-     * client that can reach the origin directly.
+     * as the portable signal that the request traversed Cloudflare. This is a
+     * WordPress-layer safeguard, not a substitute for firewall/vhost origin
+     * lockdown because HTTP headers can be spoofed by a client that can reach the
+     * origin directly.
      */
     public function has_cloudflare_request_markers() {
         return $this->get_header('CF-Ray') !== '';
