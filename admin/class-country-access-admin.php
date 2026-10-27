@@ -24,7 +24,15 @@ class Deercoac_Admin {
         add_action('admin_post_deercoac_allow_my_country', array($this, 'allow_my_country'));
         add_action('admin_post_deercoac_whitelist_my_ip', array($this, 'whitelist_my_ip'));
         add_action('admin_post_deercoac_toggle', array($this, 'toggle_protection'));
+        add_action('admin_post_deercoac_origin_sync', array($this, 'origin_sync')); 
         add_action('update_option_deercoac_settings', array($this, 'sync_geo_after_save'), 10, 2);
+    }
+    public function origin_sync() {
+        if (!current_user_can('manage_options')) wp_die('Forbidden');
+        check_admin_referer('deercoac_origin_sync');
+        Deercoac_Origin_Rules::sync();
+        wp_safe_redirect(admin_url('options-general.php?page=deerwood-country-access'));
+        exit;
     }
     public function menu() { add_options_page(__('Country Access','deerwood-country-access'),__('Country Access','deerwood-country-access'),'manage_options','deerwood-country-access',array($this,'page')); }
     public function settings() { register_setting('deercoac_group','deercoac_settings',array($this,'sanitize')); }
@@ -42,7 +50,7 @@ class Deercoac_Admin {
             $out['enabled'] = !empty($current['enabled']) ? 1 : 0;
         }
 
-        $checkboxes = array('api_fallback','block_tor','block_unknown','admin_bypass','protect_frontend','protect_login','protect_admin','protect_xmlrpc','protect_rest','logging_enabled','rate_limit_enabled','cloudflare_geo_sync','cloudflare_safety_bypass','cloudflare_allow_verified_bots');
+        $checkboxes = array('origin_htaccess_enabled','api_fallback','block_tor','block_unknown','admin_bypass','protect_frontend','protect_login','protect_admin','protect_xmlrpc','protect_rest','logging_enabled','rate_limit_enabled','cloudflare_geo_sync','cloudflare_safety_bypass','cloudflare_allow_verified_bots');
         foreach ($checkboxes as $key) $out[$key] = !empty($input[$key]) ? 1 : 0;
         $mode = isset($input['mode']) ? sanitize_key($input['mode']) : '';
         $out['mode'] = $mode === 'allow' ? 'allow' : 'block';
@@ -460,8 +468,15 @@ class Deercoac_Admin {
                 </section>
             </div>
 
+            <section class="ca-card"><h2>LiteSpeed / .htaccess enforcement (staging)</h2>
+                <p>Optional origin rule for cached pages and static files. Covers all paths when enabled, including login and REST. Admin cookies cannot bypass it. Add your IP to the allowlist before enabling. Cloudflare country headers can be spoofed through direct origin access unless the origin is secured.</p>
+                <p><strong>Status:</strong> <?php echo esc_html(Deercoac_Origin_Rules::status()); ?></p>
+                <p><a class="button" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_origin_sync'), 'deercoac_origin_sync')); ?>">Rewrite rules now</a></p>
+                <p>Enable the optional rule in the settings form below. A pre-existing manual block is preserved when this setting is off; it must be explicitly adopted and later disabled to remove it.</p>
+            </section>
             <form method="post" action="options.php" id="country-access-settings-form">
                 <?php settings_fields('deercoac_group'); ?>
+                <p><label><input type="checkbox" name="deercoac_settings[origin_htaccess_enabled]" value="1" <?php checked(!empty($s['origin_htaccess_enabled'])); ?>> Enable .htaccess country enforcement (advanced, staging only)</label></p>
                 <div class="ca-grid">
                     <section class="ca-card"><h2><?php esc_html_e('Protection','deerwood-country-access'); ?></h2><p class="description"><?php esc_html_e('Use the master switch at the top of this page to turn Country Access on or off.','deerwood-country-access'); ?></p><h3><?php esc_html_e('Access mode','deerwood-country-access'); ?></h3><label class="ca-radio"><input type="radio" name="deercoac_settings[mode]" value="block" <?php checked($s['mode'],'block'); ?>><span><strong><?php esc_html_e('Block selected countries','deerwood-country-access'); ?></strong><small><?php esc_html_e('Everyone can visit except the countries you select.','deerwood-country-access'); ?></small></span></label><label class="ca-radio"><input type="radio" name="deercoac_settings[mode]" value="allow" <?php checked($s['mode'],'allow'); ?>><span><strong><?php esc_html_e('Allow selected countries only','deerwood-country-access'); ?></strong><small><?php esc_html_e('Only visitors from selected countries can visit.','deerwood-country-access'); ?></small></span></label></section>
                     <section class="ca-card"><h2><?php esc_html_e('Detection & protection','deerwood-country-access'); ?></h2><?php $this->checkbox('api_fallback',__('Automatic fallback detection','deerwood-country-access'),__('If enabled, and CF-IPCountry is unavailable, the visitor IP is sent to IPWhois (ipwho.is) to determine the country. Results are cached locally for 7 days. This option is OFF by default.','deerwood-country-access'),$s); ?><?php $this->checkbox('block_tor',__('Block Tor visitors','deerwood-country-access'),__('Cloudflare identifies Tor visitors with T1.','deerwood-country-access'),$s); ?><?php $this->checkbox('block_unknown',__('Block unknown locations','deerwood-country-access'),__('Blocks Cloudflare code XX.','deerwood-country-access'),$s); ?><?php $this->checkbox('admin_bypass',__('Administrator safety bypass','deerwood-country-access'),__('Always allow logged-in administrators.','deerwood-country-access'),$s); ?></section>

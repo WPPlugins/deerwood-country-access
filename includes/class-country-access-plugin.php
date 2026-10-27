@@ -7,7 +7,7 @@ class Deercoac_Plugin {
     public static function instance() { if (self::$instance === null) self::$instance = new self(); return self::$instance; }
     public static function default_settings() {
         return array(
-            'enabled'=>0,'mode'=>'allow','countries'=>array('CA','US'),'block_tor'=>0,'api_fallback'=>0,'block_unknown'=>0,'admin_bypass'=>1,
+            'origin_htaccess_enabled'=>0,'enabled'=>0,'mode'=>'allow','countries'=>array('CA','US'),'block_tor'=>0,'api_fallback'=>0,'block_unknown'=>0,'admin_bypass'=>1,
             'protect_frontend'=>1,'protect_login'=>0,'protect_admin'=>0,'protect_xmlrpc'=>0,'protect_rest'=>0,'ip_whitelist'=>'','ip_blacklist'=>'',
             'blocked_message'=>'This website is not currently available in your region.','redirect_url'=>'',
             'logging_enabled'=>1,'anonymize_ips'=>0,'log_retention_days'=>30,'offender_days'=>30,
@@ -18,6 +18,7 @@ class Deercoac_Plugin {
         self::maybe_migrate_legacy_prefixes();
         if (get_option('deercoac_settings', null) === null) add_option('deercoac_settings', self::default_settings());
         Deercoac_Logger::install();
+        Deercoac_Origin_Rules::sync();
     }
 
     /**
@@ -92,6 +93,9 @@ class Deercoac_Plugin {
         Deercoac_Logger::maybe_upgrade();
         $this->detector = new Deercoac_Detector(); $this->logger = new Deercoac_Logger(); $this->rate_limiter = new Deercoac_Rate_Limiter($this->detector, $this->logger); $this->rules = new Deercoac_Rules($this->detector, $this->logger, $this->rate_limiter);
         add_action('plugins_loaded', array($this,'protect_rate_limit_early'),1);
+        add_action('update_option_deercoac_settings', array('Deercoac_Origin_Rules', 'sync'), 30);
+        add_action('update_option_deercoac_cloudflare', array('Deercoac_Origin_Rules', 'sync'), 30);
+        add_action('delete_option_deercoac_cloudflare', array('Deercoac_Origin_Rules', 'sync'), 30);
         add_action('init', array($this,'protect_origin_bypass_early'),0);
         add_action('deercoac_cf_expire_safety_bypass', array($this,'expire_cloudflare_safety_bypass'));
         add_action('template_redirect', array($this,'protect_frontend'),0); add_action('login_init',array($this,'protect_login'),0); add_action('admin_init',array($this,'protect_admin'),0); add_action('xmlrpc_call',array($this,'protect_xmlrpc'),0); add_filter('rest_pre_dispatch',array($this,'protect_rest'),1,3);

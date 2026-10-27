@@ -4,7 +4,7 @@ Tags: country blocking, geoblock, cloudflare, security, firewall
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.13
+Stable tag: 1.0.14
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -170,6 +170,11 @@ When an administrator explicitly connects Cloudflare, Country Access stores the 
 Country Access 1.0 does not send blocked-request logs or repeat-offender telemetry to a central Country Access threat database.
 
 == Changelog ==
+
+= 1.0.14 =
+* Staging opt-in LiteSpeed .htaccess enforcement, status and safe synchronization.
+* Narrow Cloudflare ACME exception for PHP files.
+
 
 = 1.0.13 =
 * Added Cloudflare SSL Validation Protection status: Configured, Needs Sync, or Unable to Verify.

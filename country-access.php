@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Deerwood Country Access
  * Description: Country blocking and intelligent IP protection for WordPress, powered by Cloudflare.
- * Version: 1.0.13
+ * Version: 1.0.14
  * Author: Deerwood Media
  * Author URI: https://deerwoodmedia.com/
  * Text Domain: deerwood-country-access
@@ -16,7 +16,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('DEERCOAC_VERSION', '1.0.13');
+define('DEERCOAC_VERSION', '1.0.14');
 define('DEERCOAC_FILE', __FILE__);
 define('DEERCOAC_DIR', plugin_dir_path(__FILE__));
 define('DEERCOAC_URL', plugin_dir_url(__FILE__));
@@ -27,6 +27,7 @@ require_once DEERCOAC_DIR . 'includes/class-country-access-logger.php';
 require_once DEERCOAC_DIR . 'includes/class-country-access-cloudflare.php';
 require_once DEERCOAC_DIR . 'includes/class-country-access-rate-limiter.php';
 require_once DEERCOAC_DIR . 'includes/class-country-access-rules.php';
+require_once DEERCOAC_DIR . 'includes/class-country-access-origin-rules.php';
 require_once DEERCOAC_DIR . 'includes/class-country-access-plugin.php';
 
 
@@ -44,3 +45,5 @@ add_filter('plugin_action_links_' . plugin_basename(__FILE__), 'deercoac_plugin_
 register_activation_hook(__FILE__, array('Deercoac_Plugin', 'activate'));
 
 Deercoac_Plugin::instance();
+
+register_deactivation_hook(__FILE__, array('Deercoac_Origin_Rules', 'deactivate'));

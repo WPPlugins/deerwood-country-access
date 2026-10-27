@@ -288,7 +288,7 @@ class Deercoac_Cloudflare {
         $expression = empty($expression_parts) ? '' : '(' . implode(' or ', $expression_parts) . ')';
         // Keep ACME HTTP-01 challenges accessible through geographic and IP blocking.
         if ($expression !== '') {
-            $expression = '(' . $expression . ' and not starts_with(http.request.uri.path, "/.well-known/acme-challenge/"))';
+            $expression = '(' . $expression . ' and not (starts_with(http.request.uri.path, "/.well-known/acme-challenge/") and not ends_with(http.request.uri.path, ".php")))';
         }
         $result = $this->upsert_managed_rule(self::RULE_REF, self::RULE_DESCRIPTION, $expression);
         if (is_wp_error($result)) return $result;
@@ -319,7 +319,7 @@ class Deercoac_Cloudflare {
         foreach ($rules as $rule) {
             $ref = isset($rule['ref']) ? $rule['ref'] : '';
             $desc = isset($rule['description']) ? $rule['description'] : '';
-            if ($ref === self::RULE_REF || $desc === self::RULE_DESCRIPTION) { $status['repeat'] = true; $status['geo'] = true; $status['acme_status'] = !empty($rule['enabled']) && strpos((string)($rule['expression'] ?? ''), 'not starts_with(http.request.uri.path, "/.well-known/acme-challenge/")') !== false ? 'configured' : 'needs_sync'; }
+            if ($ref === self::RULE_REF || $desc === self::RULE_DESCRIPTION) { $status['repeat'] = true; $status['geo'] = true; $status['acme_status'] = !empty($rule['enabled']) && strpos((string)($rule['expression'] ?? ''), 'not (starts_with(http.request.uri.path, "/.well-known/acme-challenge/") and not ends_with(http.request.uri.path, ".php"))') !== false ? 'configured' : 'needs_sync'; }
             if ($ref === self::LEGACY_REPEAT_RULE_REF || $desc === self::LEGACY_REPEAT_RULE_DESCRIPTION) $status['repeat'] = true;
             if ($ref === self::LEGACY_GEO_RULE_REF || $desc === self::LEGACY_GEO_RULE_DESCRIPTION) $status['geo'] = true;
         }
