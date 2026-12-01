@@ -16,7 +16,10 @@ class Deercoac_Plugin {
     }
     public static function activate() {
         self::maybe_migrate_legacy_prefixes();
-        if (get_option('deercoac_settings', null) === null) add_option('deercoac_settings', self::default_settings());
+        if (get_option('deercoac_settings', null) === null) {
+            add_option('deercoac_settings', self::default_settings());
+            add_option(Deercoac_AI::OPTION, array('enabled'=>0,'blocked'=>Deercoac_AI::training()));
+        }
         Deercoac_Logger::install();
         Deercoac_Origin_Rules::sync();
     }

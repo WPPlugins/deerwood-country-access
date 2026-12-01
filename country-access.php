@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Deerwood Country Access
  * Description: Country blocking and intelligent IP protection for WordPress, powered by Cloudflare.
- * Version: 1.0.14
+ * Version: 1.1.0
  * Author: Deerwood Media
  * Author URI: https://deerwoodmedia.com/
  * Text Domain: deerwood-country-access
@@ -16,7 +16,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('DEERCOAC_VERSION', '1.0.14');
+define('DEERCOAC_VERSION', '1.1.0');
 define('DEERCOAC_FILE', __FILE__);
 define('DEERCOAC_DIR', plugin_dir_path(__FILE__));
 define('DEERCOAC_URL', plugin_dir_url(__FILE__));
@@ -44,6 +44,9 @@ add_filter('plugin_action_links_' . plugin_basename(__FILE__), 'deercoac_plugin_
 
 register_activation_hook(__FILE__, array('Deercoac_Plugin', 'activate'));
 
+require_once DEERCOAC_DIR . 'includes/class-country-access-ai.php';
+Deercoac_AI::init();
 Deercoac_Plugin::instance();
+register_deactivation_hook(__FILE__, array('Deercoac_AI', 'deactivate'));
 
 register_deactivation_hook(__FILE__, array('Deercoac_Origin_Rules', 'deactivate'));

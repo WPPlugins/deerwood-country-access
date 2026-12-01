@@ -56,6 +56,23 @@ document.addEventListener('DOMContentLoaded', function () {
   }
 
   const baseline = comparableState();
+  const aiMaster = form.querySelector('[name="deercoac_ai_enabled"]');
+  const aiBots = Array.from(form.querySelectorAll('[name="deercoac_ai_bots[]"]'));
+  function aiAppearance() {
+    const summary = document.getElementById('ca-ai-summary');
+    if (summary && aiMaster) summary.textContent = (aiMaster.checked ? summary.dataset.on : summary.dataset.off) + ' · ' + aiBots.filter(b => b.checked).length + ' / ' + aiBots.length + ' ' + summary.dataset.count;
+    aiBots.forEach(function(bot) {
+      const off = aiMaster && !aiMaster.checked;
+      bot.setAttribute('aria-disabled', off ? 'true' : 'false');
+      bot.closest('label').style.opacity = off ? '0.5' : '';
+    });
+  }
+  aiBots.forEach(function(bot) {
+    bot.addEventListener('click', function(e) { if (aiMaster && !aiMaster.checked) e.preventDefault(); });
+  });
+  if (aiMaster) aiMaster.addEventListener('change', aiAppearance);
+  aiBots.forEach(bot => bot.addEventListener('change', aiAppearance));
+  aiAppearance();
 
   function setDirty(value) {
     dirty = value;

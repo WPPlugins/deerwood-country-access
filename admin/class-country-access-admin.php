@@ -8,6 +8,7 @@ class Deercoac_Admin {
         $this->detector = $detector;
         add_action('admin_menu', array($this, 'menu'));
         add_action('admin_init', array($this, 'settings'));
+        add_action('admin_post_deercoac_save_all', array($this, 'save_all'));
         add_action('admin_enqueue_scripts', array($this, 'assets'));
         add_action('admin_post_deercoac_clear_logs', array($this, 'clear_logs'));
         add_action('admin_post_deercoac_export_logs', array($this, 'export_logs'));
@@ -26,6 +27,25 @@ class Deercoac_Admin {
         add_action('admin_post_deercoac_toggle', array($this, 'toggle_protection'));
         add_action('admin_post_deercoac_origin_sync', array($this, 'origin_sync')); 
         add_action('update_option_deercoac_settings', array($this, 'sync_geo_after_save'), 10, 2);
+    }
+    public function save_all() {
+        if (!current_user_can('manage_options')) wp_die('Forbidden');
+        check_admin_referer('deercoac_save_all');
+        if (!isset($_POST['deercoac_settings']) || !is_array($_POST['deercoac_settings']) || !isset($_POST['deercoac_ai_present'])) wp_die('Incomplete settings submission.');
+        Deercoac_AI::store_submission();
+        update_option('deercoac_settings', wp_unslash($_POST['deercoac_settings']), false);
+        $cf = new Deercoac_Cloudflare();
+        $ai_result = Deercoac_AI::sync();
+        $geo = get_option('deercoac_settings', array());
+        if ($cf->is_connected() && !empty($geo['cloudflare_geo_sync'])) {
+            $result = $cf->sync_geo_rule($geo);
+            update_option('deercoac_cf_geo_last_status', array('ok'=>is_wp_error($result)?0:1,'time'=>time(),'message'=>is_wp_error($result)?$result->get_error_message():__('Cloudflare geographic rule synchronized.','deerwood-country-access')), false);
+            if (is_wp_error($result)) add_settings_error('deercoac_settings','geo_sync',esc_html($result->get_error_message()));
+        }
+        if (is_wp_error($ai_result)) add_settings_error('deercoac_settings','ai_sync',esc_html($ai_result->get_error_message()));
+        add_settings_error('deercoac_settings','saved',__('Settings saved locally. See Cloudflare sync status for edge enforcement.','deerwood-country-access'),'success');
+        set_transient('settings_errors', get_settings_errors(), 30);
+        $this->cf_redirect(array('settings-updated'=>'true'));
     }
     public function origin_sync() {
         if (!current_user_can('manage_options')) wp_die('Forbidden');
@@ -247,6 +267,7 @@ class Deercoac_Admin {
         }
         update_option('deercoac_settings',$s,false);
 
+        Deercoac_AI::sync();
         // Reconcile Cloudflare after EVERY successful authorization, including
         // reconnects after a previous disconnect. update_option() alone may not
         // fire the settings-sync hook in a way that recreates a removed rule.
@@ -385,6 +406,7 @@ class Deercoac_Admin {
             <?php if (!empty($deercoac_cf_unblocked)) : ?><div class="notice notice-success is-dismissible"><p><?php esc_html_e('IP removed from the Country Access Cloudflare edge block.','deerwood-country-access'); ?></p></div><?php endif; ?>
             <?php if (!empty($deercoac_cf_geo_synced)) : ?><div class="notice notice-success is-dismissible"><p><?php esc_html_e('Cloudflare geographic access rule synced successfully.','deerwood-country-access'); ?></p></div><?php endif; ?>
             <?php if (!empty($deercoac_cf_geo_removed)) : ?><div class="notice notice-success is-dismissible"><p><?php esc_html_e('Country Access geographic rule removed from Cloudflare.','deerwood-country-access'); ?></p></div><?php endif; ?>
+            <?php settings_errors('deercoac_settings'); ?>
             <?php if (!empty($deercoac_cf_error)) : ?><div class="notice notice-error is-dismissible"><p><?php echo esc_html($deercoac_cf_error); ?></p></div><?php endif; ?>
             <?php $deercoac_cf_auth_error = !empty($deercoac_cf_error) && (strpos((string)$deercoac_cf_error, '401') !== false || stripos((string)$deercoac_cf_error, 'Authentication') !== false); ?>
             <?php if ($deercoac_cf_auth_error) : ?><div class="notice notice-warning"><p><strong><?php esc_html_e('Cloudflare authorization has expired.','deerwood-country-access'); ?></strong> <?php esc_html_e('The stored authorization can no longer manage or clean up Cloudflare rules. Reset the stale local connection, check Cloudflare for any old Country Access rules, then authorize Cloudflare again.','deerwood-country-access'); ?> <a class="button button-primary" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_cf_reset_stale'),'deercoac_cf_reset_stale')); ?>" data-deercoac-confirm="<?php echo esc_js(__('Reset this stale Cloudflare connection locally? Country Access cannot verify or remove old Cloudflare rules with an expired authorization. Your local settings and offender list will be preserved.','deerwood-country-access')); ?>"><?php esc_html_e('Reset Cloudflare Connection','deerwood-country-access'); ?></a></p></div><?php endif; ?>
@@ -474,8 +496,9 @@ class Deercoac_Admin {
                 <p><a class="button" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_origin_sync'), 'deercoac_origin_sync')); ?>">Rewrite rules now</a></p>
                 <p>Enable the optional rule in the settings form below. A pre-existing manual block is preserved when this setting is off; it must be explicitly adopted and later disabled to remove it.</p>
             </section>
-            <form method="post" action="options.php" id="country-access-settings-form">
-                <?php settings_fields('deercoac_group'); ?>
+            <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" id="country-access-settings-form">
+                <input type="hidden" name="action" value="deercoac_save_all">
+                <?php wp_nonce_field('deercoac_save_all'); ?>
                 <p><label><input type="checkbox" name="deercoac_settings[origin_htaccess_enabled]" value="1" <?php checked(!empty($s['origin_htaccess_enabled'])); ?>> Enable .htaccess country enforcement (advanced, staging only)</label></p>
                 <div class="ca-grid">
                     <section class="ca-card"><h2><?php esc_html_e('Protection','deerwood-country-access'); ?></h2><p class="description"><?php esc_html_e('Use the master switch at the top of this page to turn Country Access on or off.','deerwood-country-access'); ?></p><h3><?php esc_html_e('Access mode','deerwood-country-access'); ?></h3><label class="ca-radio"><input type="radio" name="deercoac_settings[mode]" value="block" <?php checked($s['mode'],'block'); ?>><span><strong><?php esc_html_e('Block selected countries','deerwood-country-access'); ?></strong><small><?php esc_html_e('Everyone can visit except the countries you select.','deerwood-country-access'); ?></small></span></label><label class="ca-radio"><input type="radio" name="deercoac_settings[mode]" value="allow" <?php checked($s['mode'],'allow'); ?>><span><strong><?php esc_html_e('Allow selected countries only','deerwood-country-access'); ?></strong><small><?php esc_html_e('Only visitors from selected countries can visit.','deerwood-country-access'); ?></small></span></label></section>
@@ -483,6 +506,7 @@ class Deercoac_Admin {
                 </div>
 
                 <section class="ca-card"><div class="ca-section-title"><div><h2><?php esc_html_e('Countries','deerwood-country-access'); ?></h2><p><?php esc_html_e('Search and select the countries used by your access mode.','deerwood-country-access'); ?></p></div><div class="ca-actions"><button type="button" class="button" id="ca-select-all"><?php esc_html_e('Select all','deerwood-country-access'); ?></button> <button type="button" class="button" id="ca-clear"><?php esc_html_e('Clear','deerwood-country-access'); ?></button></div></div><input type="search" id="ca-country-search" class="regular-text ca-search" placeholder="Search countries..."><div class="ca-countries"><?php foreach($countries as $country_code=>$name): ?><label class="ca-country" data-name="<?php echo esc_attr(strtolower($name.' '.$country_code)); ?>"><input type="checkbox" name="deercoac_settings[countries][]" value="<?php echo esc_attr($country_code); ?>" <?php checked(in_array($country_code,$s['countries'],true)); ?>><span class="ca-flag"><?php echo esc_html($this->flag($country_code)); ?></span><span><?php echo esc_html($name); ?></span><small><?php echo esc_html($country_code); ?></small></label><?php endforeach; ?></div></section>
+                <?php Deercoac_AI::panel(); ?>
 
                 <div class="ca-grid">
                     <section class="ca-card"><h2><?php esc_html_e('Protect these areas','deerwood-country-access'); ?></h2><?php $this->checkbox('protect_frontend',__('Website','deerwood-country-access'),__('Normal public website pages.','deerwood-country-access'),$s); ?><?php $this->checkbox('protect_login',__('WordPress login','deerwood-country-access'),__('Protect wp-login.php.','deerwood-country-access'),$s); ?><?php $this->checkbox('protect_admin',__('WordPress admin','deerwood-country-access'),__('Protect wp-admin.','deerwood-country-access'),$s); ?><?php $this->checkbox('protect_xmlrpc',__('XML-RPC','deerwood-country-access'),__('Protect XML-RPC requests.','deerwood-country-access'),$s); ?><?php $this->checkbox('protect_rest',__('REST API','deerwood-country-access'),__('Protect WordPress REST API requests.','deerwood-country-access'),$s); ?></section>
@@ -491,7 +515,7 @@ class Deercoac_Admin {
 
                 <div class="ca-grid">
                     <section class="ca-card"><h2><?php esc_html_e('Rate limiting','deerwood-country-access'); ?></h2><?php $this->checkbox('rate_limit_enabled',__('Enable smart rate limiting','deerwood-country-access'),__('Temporarily stop IPs that generate bursts of blocked or clearly malicious requests.','deerwood-country-access'),$s); ?><p class="description"><?php esc_html_e('Country-blocked requests count toward the limit. High-risk probes such as .env, .git, wp-config and phpMyAdmin are weighted much more heavily. Logged-in administrators and whitelisted IPs are excluded.','deerwood-country-access'); ?></p><label class="ca-label"><strong><?php esc_html_e('Sensitivity','deerwood-country-access'); ?></strong></label><select name="deercoac_settings[rate_limit_profile]"><option value="relaxed" <?php selected($s['rate_limit_profile'],'relaxed'); ?>><?php esc_html_e('Relaxed','deerwood-country-access'); ?></option><option value="recommended" <?php selected($s['rate_limit_profile'],'recommended'); ?>><?php esc_html_e('Recommended','deerwood-country-access'); ?></option><option value="aggressive" <?php selected($s['rate_limit_profile'],'aggressive'); ?>><?php esc_html_e('Aggressive','deerwood-country-access'); ?></option></select><p><strong><?php esc_html_e('Recommended behavior:','deerwood-country-access'); ?></strong> <?php esc_html_e('30 blocked points in 60 seconds triggers a 10 minute block. Repeat strikes escalate to 1 hour, then 24 hours. A .env probe counts as 10 points.','deerwood-country-access'); ?></p></section>
-                    <section class="ca-card"><h2><?php esc_html_e('Cloudflare country sync','deerwood-country-access'); ?></h2><?php $this->checkbox('cloudflare_geo_sync',__('Keep protection synced to Cloudflare','deerwood-country-access'),__('When Cloudflare is connected, Country Access updates its single managed protection rule in place. Geographic access follows this setting while repeat-offender edge protection can remain active.','deerwood-country-access'),$s); ?><?php $this->checkbox('cloudflare_safety_bypass',__('30-minute administrator safety window','deerwood-country-access'),__('Whenever the geographic edge rule changes, temporarily exempt your current IP for 30 minutes so you have time to recover from a mistake.','deerwood-country-access'),$s); ?><div class="ca-soft-note ca-soft-note-spaced"><strong><?php esc_html_e('Search engine safety','deerwood-country-access'); ?></strong></div><?php $this->checkbox('cloudflare_allow_verified_bots',__('Allow verified Google and Bing crawlers','deerwood-country-access'),__('Recommended and enabled by default. Only Cloudflare-verified Google and Bing crawler requests bypass Country Access edge blocking. Other verified crawlers still follow your country policy.','deerwood-country-access'),$s); ?><p><strong>🇨🇦 Canada + 🇺🇸 United States</strong></p><p><?php esc_html_e('New installations start in Allow Only mode with Canada and the United States preselected. Country protection remains off until you enable it.','deerwood-country-access'); ?></p><p><a class="button" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_allow_my_country'),'deercoac_allow_my_country')); ?>"><?php esc_html_e('Allow my current country','deerwood-country-access'); ?></a> <a class="button" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_whitelist_my_ip'),'deercoac_whitelist_my_ip')); ?>"><?php esc_html_e('Whitelist my current IP','deerwood-country-access'); ?></a></p><?php if (!empty($cf_safety)) : ?><p class="ca-callout"><strong><?php esc_html_e('Temporary Cloudflare safety bypass active.','deerwood-country-access'); ?></strong><br><?php echo esc_html(sprintf(
+                    <section class="ca-card"><h2><?php esc_html_e('Cloudflare country sync','deerwood-country-access'); ?></h2><?php $this->checkbox('cloudflare_geo_sync',__('Keep protection synced to Cloudflare','deerwood-country-access'),__('When Cloudflare is connected, Country Access updates its single managed protection rule in place. Geographic access follows this setting while repeat-offender edge protection can remain active.','deerwood-country-access'),$s); ?><?php $this->checkbox('cloudflare_safety_bypass',__('30-minute administrator safety window','deerwood-country-access'),__('Whenever the geographic edge rule changes, temporarily exempt your current IP for 30 minutes so you have time to recover from a mistake.','deerwood-country-access'),$s); ?><div class="ca-soft-note ca-soft-note-spaced"><strong><?php esc_html_e('Search engine safety','deerwood-country-access'); ?></strong></div><?php $this->checkbox('cloudflare_allow_verified_bots',__('Allow selected verified search crawlers','deerwood-country-access'),__('Recommended and enabled by default. Selected Cloudflare-verified search crawlers bypass geographic restrictions only. IP blocks and other security rules still apply.','deerwood-country-access'),$s); ?><p><strong>🇨🇦 Canada + 🇺🇸 United States</strong></p><p><?php esc_html_e('New installations start in Allow Only mode with Canada and the United States preselected. Country protection remains off until you enable it.','deerwood-country-access'); ?></p><p><a class="button" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_allow_my_country'),'deercoac_allow_my_country')); ?>"><?php esc_html_e('Allow my current country','deerwood-country-access'); ?></a> <a class="button" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=deercoac_whitelist_my_ip'),'deercoac_whitelist_my_ip')); ?>"><?php esc_html_e('Whitelist my current IP','deerwood-country-access'); ?></a></p><?php if (!empty($cf_safety)) : ?><p class="ca-callout"><strong><?php esc_html_e('Temporary Cloudflare safety bypass active.','deerwood-country-access'); ?></strong><br><?php echo esc_html(sprintf(
                             /* translators: 1: administrator IP address, 2: safety bypass expiration time. */
                             __('IP %1$s is exempt from the geographic edge rule until %2$s.','deerwood-country-access'),
                             $cf_safety['ip'],
@@ -518,7 +542,7 @@ class Deercoac_Admin {
                     <label class="ca-label"><strong><?php esc_html_e('Optional redirect URL','deerwood-country-access'); ?></strong></label>
                     <input type="url" class="large-text" name="deercoac_settings[redirect_url]" value="<?php echo esc_attr($s['redirect_url']); ?>">
                 </section>
-                <?php submit_button(__('Save Country Access Settings','deerwood-country-access')); ?>
+                <?php submit_button(__('Save All Settings','deerwood-country-access')); ?>
             </form>
 
             <div id="ca-unsaved-bar" class="ca-unsaved-bar">

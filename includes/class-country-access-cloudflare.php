@@ -124,8 +124,24 @@ class Deercoac_Cloudflare {
         return $data;
     }
 
+    public function sync_ai_rule() {
+        $parts = array();
+        foreach (Deercoac_AI::blocked(true) as $bot) {
+            $match = 'lower(http.user_agent) contains "' . strtolower($bot) . '"';
+            if ($bot === 'Applebot') $match = '(' . $match . ' and not lower(http.user_agent) contains "applebot-extended")';
+            $parts[] = $match;
+        }
+        // Extended directives are never matched as HTTP agents. Avoid blocking Applebot-Extended via Applebot substring.
+        $expression = $parts ? '(' . implode(' or ', $parts) . ') and not starts_with(http.request.uri.path, "/.well-known/") and http.request.uri.path ne "/robots.txt"' : '';
+        return $this->upsert_managed_rule('deercoac_ai_protection','Country Access: AI Bot Protection',$expression);
+    }
+    public function remove_ai_rule() {
+        return $this->upsert_managed_rule('deercoac_ai_protection','Country Access: AI Bot Protection','');
+    }
     public function disconnect() {
         if (!$this->is_connected()) { delete_option('deercoac_cloudflare'); return true; }
+        $ai = $this->remove_ai_rule();
+        if (is_wp_error($ai)) return $ai;
         $protection = $this->upsert_managed_rule(self::RULE_REF, self::RULE_DESCRIPTION, '');
         if (is_wp_error($protection)) return $protection;
         $legacy_geo = $this->upsert_managed_rule(self::LEGACY_GEO_RULE_REF, self::LEGACY_GEO_RULE_DESCRIPTION, '');
@@ -262,6 +278,12 @@ class Deercoac_Cloudflare {
                 $geo = $mode === 'allow' ? '(not ip.src.country in ' . $set . ')' : '(ip.src.country in ' . $set . ')';
                 $exception_ips = $this->geo_exception_ips($settings);
                 if (!empty($exception_ips)) $geo = '(' . $geo . ' and not ip.src in {' . implode(' ', $exception_ips) . '})';
+                if (!empty($settings['cloudflare_allow_verified_bots'])) {
+                    $search = array_diff(array('Googlebot','Google-InspectionTool','GoogleOther','bingbot','OAI-SearchBot','Claude-SearchBot','PerplexityBot','Applebot'), Deercoac_AI::blocked());
+                    $matches = array();
+                    foreach ($search as $bot) $matches[] = 'lower(http.user_agent) contains "' . strtolower($bot) . '"';
+                    if ($matches) $geo = '(' . $geo . ' and not (cf.client.bot and (' . implode(' or ', $matches) . ')))';
+                }
                 $parts[] = $geo;
             }
         }
@@ -272,17 +294,7 @@ class Deercoac_Cloudflare {
         $automatic_expression = '';
         if (!empty($parts)) {
             $core_expression = '(' . implode(' or ', $parts) . ')';
-            if (!empty($settings['cloudflare_allow_verified_bots'])) {
-                $verified_search_bot = '(cf.client.bot and ('
-                    . 'http.user_agent contains "Googlebot"'
-                    . ' or http.user_agent contains "Google-InspectionTool"'
-                    . ' or http.user_agent contains "GoogleOther"'
-                    . ' or http.user_agent contains "bingbot"'
-                    . '))';
-                $automatic_expression = '(not ' . $verified_search_bot . ' and ' . $core_expression . ')';
-            } else {
-                $automatic_expression = $core_expression;
-            }
+            $automatic_expression = $core_expression;
         }
         $expression_parts = array_values(array_filter(array($manual_expression, $automatic_expression)));
         $expression = empty($expression_parts) ? '' : '(' . implode(' or ', $expression_parts) . ')';

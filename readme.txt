@@ -4,11 +4,11 @@ Tags: country blocking, geoblock, cloudflare, security, firewall
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.14
+Stable tag: 1.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Country blocking and intelligent IP protection for WordPress, powered by Cloudflare.
+Country blocking, AI crawler controls and intelligent IP protection for WordPress, with optional Cloudflare integration.
 
 == Description ==
 
@@ -28,7 +28,8 @@ New installations are preconfigured for "Allow selected countries only" with Can
 * Local blocked-request logging with configurable retention.
 * Repeat-offender reporting and one-click Cloudflare edge blocking.
 * One-click Cloudflare OAuth connection; site owners do not create or paste API tokens.
-* A single managed Cloudflare custom WAF rule for both geographic access and repeat offenders.
+* One managed Cloudflare custom WAF rule for geographic access and repeat offenders, plus a separate AI crawler rule when applicable.
+* Opt-in AI crawler protection with six training crawlers preselected, individual controls, virtual robots.txt directives and local server-level blocking on compatible servers.
 * Country rule changes update the existing Cloudflare rule instead of creating new rules.
 * Administrator country/IP anti-lockout protections.
 * Trusted IP exceptions.
@@ -78,7 +79,7 @@ No. New installations start with Canada and the United States selected in Allow 
 
 = Does Country Access use one Cloudflare rule per IP or country? =
 
-No. Country Access maintains a single custom WAF rule named **Country Access: Protection**. Geographic restrictions and managed repeat-offender IPs are combined into that rule and updated in place.
+No. Geographic restrictions and managed repeat-offender IPs are combined into **Country Access: Protection** and updated in place. AI protection can use a second managed rule, **Country Access: AI Bot Protection**.
 
 Country Access does not intentionally modify or delete unrelated Cloudflare rules.
 
@@ -94,7 +95,13 @@ Country Access includes multiple safeguards. It checks the administrator's curre
 
 The Cloudflare settings include an option to allow verified Google and Bing crawler requests through the Country Access edge rule. Country Access requires Cloudflare's verified `cf.client.bot` signal in addition to the crawler User-Agent, so a visitor cannot bypass the rule merely by claiming to be Googlebot or Bingbot.
 
-Other verified crawlers continue to follow the configured country policy.
+Selected verified AI search crawlers can also be exempted from geographic restrictions when the verified crawler option is enabled. Explicit IP and repeat-offender blocks remain applicable. Local verified crawler exemptions are not provided.
+
+= How does AI crawler protection work? =
+
+AI protection is off by default on fresh and existing installations. Six training crawlers are preselected; search and discovery crawlers are not selected by default. Enable AI protection and save to apply the selected restrictions. Google-Extended and Applebot-Extended are robots.txt directives only. Other selected crawlers can be blocked by user agent at Cloudflare or on compatible origin servers. User-agent blocking and voluntary robots.txt directives do not guarantee that content will not be used for training. Physical robots.txt files require manual updates. On unsupported servers, cached responses may bypass the PHP fallback.
+
+After upgrading, review settings and save to synchronize managed Cloudflare rules.
 
 = Does rate limiting apply to all visitors? =
 
@@ -167,9 +174,17 @@ When the administrator explicitly enables fallback geolocation and Cloudflare do
 
 When an administrator explicitly connects Cloudflare, Country Access stores the resulting OAuth credentials and Cloudflare zone/account identifiers in the WordPress database so it can manage the Country Access edge-protection rule.
 
-Country Access 1.0 does not send blocked-request logs or repeat-offender telemetry to a central Country Access threat database.
+Country Access does not send blocked-request logs or repeat-offender telemetry to a central Country Access threat database.
 
 == Changelog ==
+
+= 1.1.0 =
+* Adds independent AI crawler controls, virtual robots.txt directives and optional Cloudflare edge blocking. AI protection is opt-in on fresh and existing installations; six training crawlers are preselected.
+* AI robots.txt directives apply independently of WordPress search engine visibility, preserving existing directives.
+* Adds managed .htaccess AI blocking for compatible servers, including LiteSpeed, with PHP fallback. Cached responses on unsupported servers may bypass PHP protection.
+* Adds unified settings saving, collapsible AI controls, and verified Cloudflare search crawler exemptions limited to geographic restrictions. Local verified crawler exemptions are not provided.
+* Special thanks to Krys Kudakiewicz of Splash of Color Painting for suggesting the AI crawler access control feature and contributing to this release.
+
 
 = 1.0.14 =
 * Staging opt-in LiteSpeed .htaccess enforcement, status and safe synchronization.
